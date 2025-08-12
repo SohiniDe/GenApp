@@ -1,0 +1,524 @@
+ /*****************************************************************     00010000
+ *                                                                *     00020000
+ *                     UPDATE policy details                      *     00030000
+ *                                                                *     00040000
+ *                                                                      00050000
+ ******************************************************************/    00060000
+ LGUPDB01: Proc(COMM_AREA_PTR) Options(Main);                           00070007
+ /*----------------------------------------------------------------*    00080000
+  * Common defintions                                              *    00090000
+  *----------------------------------------------------------------*/   00100000
+ /* Run time (debug) infomation for this invocation */                  00110000
+  DCL 1  WS_HEADER,                                                     00120000
+       3 WS_EYECATCHER            CHAR(16)                              00130000
+                                  INIT ('LGUPDB01------WS'),            00140006
+       3 WS_TRANSID               CHAR(4)INIT(''),                      00150000
+       3 WS_TERMID                CHAR(4)INIT(''),                      00160000
+       3 WS_TASKNUM               PIC '(7)9'INIT(0),                    00170000
+       3 WS_FILLER                CHAR INIT(''),                        00180000
+       3 WS_ADDR_DFHCOMMAREA      PTR INIT(SYSNULL()),                  00190000
+       3 WS_CALEN                 FIXED BIN(15) INIT(0),                00200000
+       3 WS_RETRY                 CHAR INIT('');                        00210000
+                                                                        00220000
+ /* Variables for time/date processing */                               00230000
+  DCL 1  WS_ABSTIME               FIXED BIN(31) INIT(+0);               00240000
+  DCL 1  WS_TIME                  CHAR(8)  INIT(' ');                   00250000
+  DCL 1  WS_DATE                  CHAR(10) INIT(' ');                   00260000
+                                                                        00270000
+ /* Error Message structure */                                          00280000
+  DCL 1 ERROR_MSG,                                                      00290000
+       3 EM_DATE                  CHAR(10) INIT(''),                    00300001
+       3 *                        CHAR     INIT(''),                    00310000
+       3 EM_TIME                  CHAR(8)  INIT(''),                    00320001
+       3 *                        CHAR(9)  INIT(' LGIPOL01'),           00330000
+       3 EM_VARIABLE UNION,                                             00340001
+         5 EM_MSG_TEXT            CHAR(63),                             00350001
+         5 *,                                                           00351001
+          7 *                     CHAR(6)  INIT(' CNUM='),              00352001
+          7 EM_CUSNUM             CHAR(10) INIT(''),                    00360001
+          7 *                     CHAR(6)  INIT(' PNUM='),              00370001
+          7 EM_POLNUM             CHAR(10) INIT(''),                    00380001
+          7 EM_SQLREQ             CHAR(16) INIT(''),                    00390001
+          7 *                     CHAR(9)  INIT(' SQLCODE='),           00400001
+          7 EM_SQLRC              PIC '+(5)9';                          00410001
+                                                                        00420000
+  DCL 1  CA_ERROR_MSG,                                                  00430000
+       3 FILLER                   CHAR(9)  INIT('COMMAREA='),           00440000
+       3 CA_DATA                  CHAR(90) INIT(' ');                   00450000
+                                                                        00460000
+ /*----------------------------------------------------------------*    00470000
+ * Definitions required for data manipulation                     *     00480000
+ *----------------------------------------------------------------*/    00490000
+ /* Fields to be used to calculate minimum commarea length required     00500000
+ * (for Endowment this does not allow for VARCHAR) */                   00510000
+  DCL 1  WS_COMMAREA_LENGTHS,                                           00520000
+       3 WS_CA_HEADER_LEN         FIXED BIN(15) INIT(+28),              00530000
+       3 WS_REQUIRED_CA_LEN       PIC 'S(4)9'   INIT(0);                00540000
+                                                                        00550000
+                                                                        00560000
+ /* Define a WS_VARYing length character string to contain actual       00570000
+ * amount of data that will be updated in Varchar field */              00580000
+  DCL 1 WS_VARY_FIELD,                                                  00590000
+       49 WS_VARY_LEN               FIXED BIN(15),                      00600000
+       49 WS_VARY_CHAR              CHAR(3900);                         00610000
+                                                                        00620000
+ /*----------------------------------------------------------------*    00630000
+ * Definitions required by SQL statement                          *     00640000
+ *   DB2 datatypes to COBOL equivalents                           *     00650000
+ *     SMALLINT    :   PIC S9(4) COMP                             *     00660000
+ *     INTEGER     :   PIC S9(9) COMP                             *     00670000
+ *     DATE        :   CHAR(10)                                  *      00680000
+ *     TIMESTAMP   :   CHAR(26)                                  *      00690000
+ *----------------------------------------------------------------*/    00700000
+ /* Host variables for input to DB2 integer types                       00710000
+ * Any values specified in SQL stmts must be defined here so            00720000
+ * available to SQL prE_compiler */                                     00730000
+ DCL 1 DB2_IN_INTEGERS,                                                 00740000
+      3 DB2_CUSTOMERNUM_INT       FIXED BIN(31),                        00750000
+      3 DB2_POLICYNUM_INT         FIXED BIN(31),                        00760000
+      3 DB2_BROKERID_INT          FIXED BIN(31),                        00770000
+      3 DB2_PAYMENT_INT           FIXED BIN(31),                        00780000
+      3 DB2_E_TERM_SINT           FIXED BIN(15),                        00790000
+      3 DB2_E_SUMASSURED_INT      FIXED BIN(31),                        00800000
+      3 DB2_H_BEDROOMS_SINT       FIXED BIN(15),                        00810000
+      3 DB2_H_VALUE_INT           FIXED BIN(31),                        00820000
+      3 DB2_M_VALUE_INT           FIXED BIN(31),                        00830000
+      3 DB2_M_CC_SINT             FIXED BIN(15),                        00840000
+      3 DB2_M_PREMIUM_INT         FIXED BIN(31),                        00850000
+      3 DB2_M_ACCIDENTS_INT       FIXED BIN(31);                        00860000
+                                                                        00870000
+ /*  Host variables to store result of DB2 Fetch                        00880000
+ *  Must be an SQL INCLUDE so available to SQL prE_compiler */          00890000
+   EXEC SQL                                                             00900000
+     INCLUDE LGPOLICY;                                                  00910003
+                                                                        00920000
+ /* Indicator variables for columns which could return nulls            00930000
+ *   if these are not specified and SQL FETCH tries to return           00940000
+ *   null value for a listed column it will FAIL with SQLCODE= */       00950000
+  DCL  IND_BROKERID                FIXED BIN(15);                       00960000
+  DCL  IND_BROKERSREF              FIXED BIN(15);                       00970000
+  DCL  IND_PAYMENT                 FIXED BIN(15);                       00980000
+  DCL  LGUPVS1                    CHAR(8) INIT('LGUPVS1');              00990000
+                                                                        01000000
+ /*----------------------------------------------------------------*    01010000
+ *    DB2 CONTROL                                                       01020000
+ *----------------------------------------------------------------*/    01030000
+ /* SQLCA DB2 communications area */                                    01040000
+  EXEC SQL                                                              01050000
+     INCLUDE SQLCA;                                                     01060000
+                                                                        01070000
+ /*----------------------------------------------------------------*    01080000
+ * Declare Cursors                                                      01090000
+ *----------------------------------------------------------------*/    01100000
+ /* Cursor to select details from policy table (with lock)              01110000
+ * will NOT update payment or commission fields */                      01120000
+   EXEC SQL                                                             01130000
+     DECLARE POLICY_CURSOR CURSOR WITH HOLD FOR                         01140000
+       SELECT ISSUEDATE,                                                01150000
+              EXPIRYDATE,                                               01160000
+              LASTCHANGED,                                              01170000
+              BROKERID,                                                 01180000
+              BROKERSREFERENCE                                          01190000
+       FROM POLICY                                                      01200000
+       WHERE ( CUSTOMERNUMBER = :DB2_CUSTOMERNUM_INT AND                01210000
+               POLICYNUMBER = :DB2_POLICYNUM_INT )                      01220000
+       FOR UPDATE OF ISSUEDATE,                                         01230000
+                     EXPIRYDATE,                                        01240000
+                     LASTCHANGED,                                       01250000
+                     BROKERID,                                          01260000
+                     BROKERSREFERENCE;                                  01270000
+                                                                        01280000
+  EXEC SQL                                                              01281001
+     INCLUDE LGCMAREA;                                                  01282003
+                                                                        01290000
+  /*  %INCLUDE LGCMAREA; */                                             01300001
+                                                                        01310000
+ /* set up general variable */                                          01340000
+   WS_TRANSID = EIBTRNID;                                               01350000
+   WS_TERMID  = EIBTRMID;                                               01360000
+   WS_TASKNUM = EIBTASKN;                                               01370000
+   WS_RETRY   = ' ';                                                    01380000
+                                                                        01390000
+ /* initialize DB2 host variables */                                    01400000
+   DB2_POLICY = ' ';                                                    01410000
+   DB2_IN_INTEGERS = 0;                                                 01420000
+                                                                        01430000
+ /*----------------------------------------------------------------*    01440000
+ * Check commarea and obtain required details                     *     01450000
+ *----------------------------------------------------------------*/    01460000
+ /* If NO commarea received issue an ABEND */                           01470000
+   IF ( EIBCALEN = 0 ) THEN DO;                                         01480000
+      EM_MSG_TEXT = ' NO COMMAREA RECEIVED';                            01490001
+      CALL WRITE_ERROR_MESSAGE;                                         01500000
+      EXEC CICS ABEND ABCODE('LGCA') NODUMP;                            01510000
+   END;                                                                 01520000
+                                                                        01530000
+ /* initialize Commarea return code to zero */                          01540000
+   CA_RETURN_CODE = '00';                                               01550000
+   WS_CALEN       = EIBCALEN;                                           01560000
+                                                                        01570000
+   WS_ADDR_DFHCOMMAREA = COMM_AREA_PTR;                                 01580001
+                                                                        01590000
+ /* Convert commarea customer & policy nums to DB2 integer format */    01600000
+  DB2_CUSTOMERNUM_INT = CA_CUSTOMER_NUM;                                01610000
+  DB2_POLICYNUM_INT   = CA_POLICY_NUM;                                  01620000
+ /* and save in error msg field incase required */                      01630000
+  EM_CUSNUM = CA_CUSTOMER_NUM;                                          01640000
+  EM_POLNUM = CA_POLICY_NUM;                                            01650000
+                                                                        01660000
+ /*----------------------------------------------------------------*    01670000
+ * Check which policy type is being requested                     *     01680000
+ *   and chec commarea length                                     *     01690000
+ *----------------------------------------------------------------*/    01700000
+                                                                        01710000
+ /*    Call procedure to update required tables */                      01720000
+  CALL UPDATE_POLICY_DB2_INFO;                                          01730000
+                                                                        01740000
+  EXEC CICS LINK Program('LGUPVS01')                                    01750006
+       Commarea(COMM_AREA)                                              01760001
+       LENGTH(225);                                                     01770000
+                                                                        01780000
+ /* Return to caller */                                                 01790000
+  EXEC CICS RETURN;                                                     01800000
+                                                                        01810000
+ RETURN;                                                                01820000
+                                                                        01830000
+ /*================================================================*    01840000
+ * Fetch a row from Policy tables using POLICY_CURSOR             *     01850000
+ *   Host variables specified on INTO statement must correspond   *     01860000
+ *   in order and size to columns specified on SELECT statement   *     01870000
+ *   in CURSOR defintion.                                         *     01880000
+ *================================================================*/    01890000
+ FETCH_DB2_POLICY_ROW: PROCEDURE;                                       01900000
+   EM_SQLREQ = ' FETCH  ROW   ';                                        01910000
+   EXEC SQL                                                             01920000
+     FETCH POLICY_CURSOR                                                01930000
+     INTO  :DB2_ISSUEDATE,                                              01940000
+           :DB2_EXPIRYDATE,                                             01950000
+           :DB2_LASTCHANGED,                                            01960000
+           :DB2_BROKERID_INT INDICATOR :IND_BROKERID,                   01970000
+           :DB2_BROKERSREF INDICATOR :IND_BROKERSREF,                   01980000
+           :DB2_PAYMENT_INT INDICATOR :IND_PAYMENT;                     01990000
+                                                                        02000000
+ END FETCH_DB2_POLICY_ROW;                                              02010000
+                                                                        02020000
+ /*================================================================*    02030000
+ * 1) Use SELECT FOR UPDATE to obtain a lock on the row in the    *     02040000
+ *    policy table, check that Timestamp in database matches that *     02050000
+ *    received in commarea:                                       *     02060000
+ * 2a) if not: unlock DB2 record, abandon update & return to user *     02070000
+ * 2b) if match: update policy specific table with data from      *     02080000
+ *     commarea                                                   *     02090000
+ * 3) update policy table with data from commarea and new         *     02100000
+ *    timestamp (which releases row lock on policy table)         *     02110000
+ *================================================================*/    02120000
+ UPDATE_POLICY_DB2_INFO: PROCEDURE;                                     02130000
+                                                                        02140000
+ /*    Open the cursor. */                                              02150000
+  EM_SQLREQ = ' OPEN   PCURSOR ';                                       02160000
+  EXEC SQL                                                              02170000
+    OPEN POLICY_CURSOR;                                                 02180000
+                                                                        02190000
+  SELECT ( SQLCODE );                                                   02200000
+    WHEN (0) DO;                                                        02210000
+      CA_RETURN_CODE = '00';                                            02220000
+    END;                                                                02230000
+    WHEN (-913) DO;                                                     02240000
+      CA_RETURN_CODE = '90';                                            02250000
+      CALL WRITE_ERROR_MESSAGE;                                         02260000
+      EXEC CICS RETURN;                                                 02270000
+    END;                                                                02280000
+    OTHERWISE DO;                                                       02290000
+      CA_RETURN_CODE = '90';                                            02300000
+      CALL WRITE_ERROR_MESSAGE;                                         02310000
+      EXEC CICS RETURN;                                                 02320000
+    END;                                                                02330000
+  END; /* SELECT SQLCODE */                                             02340000
+                                                                        02350000
+ /*    Fetch the first row (we only expect one matching row) */         02360000
+  CALL FETCH_DB2_POLICY_ROW;                                            02370000
+  IF ( SQLCODE = 0 ) THEN DO;                                           02380000
+ /*   Fetch was successful                                              02390000
+ *   Compare timestamp in commarea with that in DB2 */                  02400000
+    IF ( CA_LASTCHANGED = DB2_LASTCHANGED ) THEN DO;                    02410000
+ /*----------------------------------------------------------------*    02420000
+ *      Select for Update and Update specific policy type table   *     02430000
+ *----------------------------------------------------------------*/    02440000
+      SELECT ( CA_REQUEST_ID );                                         02450000
+        /*** Endowment ***/                                             02460000
+        WHEN ('01UEND') DO;                                             02470000
+          /* Call routine to update Endowment table */                  02480000
+          CALL UPDATE_ENDOW_DB2_INFO;                                   02490000
+        END;                                                            02500000
+        /*** House ***/                                                 02510000
+        WHEN ('01UHOU') DO;                                             02520000
+          /* Call routine to update Housetable */                       02530000
+          CALL UPDATE_HOUSE_DB2_INFO;                                   02540000
+        END;                                                            02550000
+        /*** Motor ***/                                                 02560000
+        WHEN ('01UMOT') DO;                                             02570000
+          /* Call routine to update Motor table */                      02580000
+          CALL UPDATE_MOTOR_DB2_INFO;                                   02590000
+        END;                                                            02600000
+      END; /* SELECT CA_REQUEST_ID */                                   02610000
+                                                                        02620000
+      IF ( CA_RETURN_CODE <> '00' ) THEN DO;                            02630000
+        /*     Update policy type specific table has failed             02640000
+        *     So close cursor and return */                             02650000
+        CALL CLOSE_PCURSOR;                                             02660000
+        EXEC CICS RETURN;                                               02670000
+      END;                                                              02680000
+ /*----------------------------------------------------------------*    02690000
+ *        Now update Policy table and set new timestamp           *     02700000
+ *----------------------------------------------------------------*/    02710000
+ /*        Move numeric commarea fields to integer format */            02720000
+      DB2_BROKERID_INT = CA_BROKERID;                                   02730000
+      DB2_PAYMENT_INT  = CA_PAYMENT;                                    02740000
+                                                                        02750000
+ /*        Update policy table details */                               02760000
+      EM_SQLREQ = ' UPDATE POLICY  ';                                   02770000
+      EXEC SQL                                                          02780000
+       UPDATE POLICY                                                    02790000
+         SET ISSUEDATE        = :CA_ISSUE_DATE,                         02800000
+             EXPIRYDATE       = :CA_EXPIRY_DATE,                        02810000
+             LASTCHANGED      = CURRENT TIMESTAMP ,                     02820000
+             BROKERID         = :DB2_BROKERID_INT,                      02830000
+             BROKERSREFERENCE = :CA_BROKERSREF                          02840000
+         WHERE CURRENT OF POLICY_CURSOR;                                02850000
+                                                                        02860000
+ /*        get value of assigned Timestamp for return in commarea */    02870000
+       EXEC SQL                                                         02880000
+         SELECT LASTCHANGED                                             02890000
+           INTO :CA_LASTCHANGED                                         02900000
+           FROM POLICY                                                  02910000
+           WHERE POLICYNUMBER = :DB2_POLICYNUM_INT;                     02920000
+       IF ( SQLCODE <> 0 ) THEN DO;                                     02930000
+ /*          Non-zero SQLCODE from Update of policy table */            02940000
+           EXEC CICS SYNCPOINT ROLLBACK;                                02950000
+           CA_RETURN_CODE = '90';                                       02960000
+ /*            Write error message to TD QUEUE(CSMT) */                 02970000
+           CALL WRITE_ERROR_MESSAGE;                                    02980000
+       END;                                                             02990000
+    END;  /* CA_LASTCHANGED = DB2_LASTCHANGED */                        03000000
+    ELSE DO;                                                            03010000
+       /* Timestamps do not match (policy table v commarea) */          03020000
+       CA_RETURN_CODE = '02';                                           03030000
+    END;                                                                03040000
+  END;                                                                  03050000
+  ELSE DO;                                                              03060000
+ /*      Non-zero SQLCODE from first SQL FETCH statement */             03070000
+     IF ( SQLCODE = 100 ) THEN DO;                                      03080000
+       CA_RETURN_CODE = '01';                                           03090000
+     END;                                                               03100000
+     ELSE DO;                                                           03110000
+       CA_RETURN_CODE = '90';                                           03120000
+ /*        Write error message to TD QUEUE(CSMT) */                     03130000
+       CALL WRITE_ERROR_MESSAGE;                                        03140000
+     END;                                                               03150000
+  END;                                                                  03160000
+ /*    Now close the Cursor and we're done! */                          03170000
+  CALL CLOSE_PCURSOR;                                                   03180000
+ END UPDATE_POLICY_DB2_INFO;                                            03190000
+                                                                        03200000
+ CLOSE_PCURSOR: PROCEDURE;                                              03210000
+ /*    Now close the Cursor and we're done! */                          03220000
+   EM_SQLREQ = ' CLOSE  PCURSOR';                                       03230000
+   EXEC SQL                                                             03240000
+     CLOSE POLICY_CURSOR;                                               03250000
+                                                                        03260000
+   SELECT ( SQLCODE );                                                  03270000
+     WHEN (0) DO;                                                       03280000
+       CA_RETURN_CODE = '00';                                           03290000
+     END;                                                               03300000
+     WHEN (-501) DO;                                                    03310000
+       CA_RETURN_CODE = '00';                                           03320000
+       EM_SQLREQ = '-501 detected c';                                   03330000
+       EXEC CICS RETURN;                                                03340000
+     END;                                                               03350000
+     OTHERWISE DO;                                                      03360000
+       CA_RETURN_CODE = '90';                                           03370000
+       CALL WRITE_ERROR_MESSAGE;                                        03380000
+       EXEC CICS RETURN;                                                03390000
+     END;                                                               03400000
+   END;                                                                 03410000
+ END CLOSE_PCURSOR;                                                     03420000
+                                                                        03430000
+ /*================================================================*    03440000
+ * Update row in Endowment table which matches customer and       *     03450000
+ * policy number requested.                                       *     03460000
+ *================================================================*/    03470000
+ UPDATE_ENDOW_DB2_INFO: PROCEDURE;                                      03480000
+ /*    Move numeric commarea fields to DB2 Integer formats */           03490000
+   DB2_E_TERM_SINT      = CA_E_TERM;                                    03500000
+   DB2_E_SUMASSURED_INT = CA_E_SUM_ASSURED;                             03510000
+ /*----------------------------------------------------------------*    03520000
+ *    There are 2 versions of UPDATE...                           *     03530000
+ *      one which updates all fields including Varchar            *     03540000
+ *      one which updates all fields Except Varchar               *     03550000
+ *----------------------------------------------------------------*/    03560000
+   EM_SQLREQ = ' UPDATE ENDOW ';                                        03570000
+ /*    Calculate length of varchar if any                               03580000
+ *    this will be eibcalen minus required CA_length */                 03590000
+   WS_VARY_LEN = EIBCALEN - WS_REQUIRED_CA_LEN;                         03600000
+                                                                        03610000
+   IF ( WS_VARY_LEN > 0 ) THEN DO;                                      03620000
+ /*      Commarea contains data for Varchar field */                    03630000
+     SUBSTR(WS_VARY_CHAR,1,WS_VARY_LEN) = CA_E_PADDING_DATA;            03640000
+     EXEC SQL                                                           03650000
+       UPDATE ENDOWMENT                                                 03660000
+         SET                                                            03670000
+           WITHPROFITS   = :CA_E_WITH_PROFITS,                          03680000
+             EQUITIES    = :CA_E_EQUITIES,                              03690000
+             MANAGEDFUND = :CA_E_MANAGED_FUND,                          03700000
+             FUNDNAME    = :CA_E_FUND_NAME,                             03710000
+             TERM        = :DB2_E_TERM_SINT,                            03720000
+             SUMASSURED  = :DB2_E_SUMASSURED_INT,                       03730000
+             LIFEASSURED = :CA_E_LIFE_ASSURED                           03740000
+         WHERE                                                          03750000
+             POLICYNUMBER = :DB2_POLICYNUM_INT;                         03760000
+   END;                                                                 03770000
+   ELSE DO;                                                             03780000
+     EXEC SQL                                                           03790000
+       UPDATE ENDOWMENT                                                 03800000
+         SET                                                            03810000
+           WITHPROFITS   = :CA_E_WITH_PROFITS,                          03820000
+             EQUITIES    = :CA_E_EQUITIES,                              03830000
+             MANAGEDFUND = :CA_E_MANAGED_FUND,                          03840000
+             FUNDNAME    = :CA_E_FUND_NAME,                             03850000
+             TERM        = :DB2_E_TERM_SINT,                            03860000
+             SUMASSURED  = :DB2_E_SUMASSURED_INT,                       03870000
+             LIFEASSURED = :CA_E_LIFE_ASSURED                           03880000
+         WHERE                                                          03890000
+             POLICYNUMBER = :DB2_POLICYNUM_INT;                         03900000
+     IF ( SQLCODE <> 0 ) THEN DO;                                       03910000
+ /*        Non-zero SQLCODE from UPDATE statement */                    03920000
+       IF ( SQLCODE = 100 ) THEN DO;                                    03930000
+         CA_RETURN_CODE = '01';                                         03940000
+       END;                                                             03950000
+       ELSE DO;                                                         03960000
+         CA_RETURN_CODE = '90';                                         03970000
+ /*       Write error message to TD QUEUE(CSMT) */                      03980000
+         CALL WRITE_ERROR_MESSAGE;                                      03990000
+       END;                                                             04000000
+     END; /* SQLCODE <> 0 */                                            04010000
+   END; /*WS_VARY_LEN > */                                              04020000
+                                                                        04030000
+ END UPDATE_ENDOW_DB2_INFO;                                             04040000
+                                                                        04050000
+ /*================================================================*    04060000
+ * Update row in House table which matches customer and           *     04070000
+ * policy number requested.                                       *     04080000
+ *================================================================*/    04090000
+ UPDATE_HOUSE_DB2_INFO: PROCEDURE;                                      04100000
+                                                                        04110000
+ /*    Move numeric commarea fields to DB2 Integer formats */           04120000
+   DB2_H_BEDROOMS_SINT = CA_H_BEDROOMS;                                 04130000
+   DB2_H_VALUE_INT = CA_H_VALUE;                                        04140000
+                                                                        04150000
+   EM_SQLREQ = ' UPDATE HOUSE ';                                        04160000
+   EXEC SQL                                                             04170000
+     UPDATE HOUSE                                                       04180000
+       SET                                                              04190000
+            PROPERTYTYPE = :CA_H_PROPERTY_TYPE,                         04200000
+            BEDROOMS     = :DB2_H_BEDROOMS_SINT,                        04210000
+            VALUE        = :DB2_H_VALUE_INT,                            04220000
+            HOUSENAME    = :CA_H_HOUSE_NAME,                            04230000
+            HOUSENUMBER  = :CA_H_HOUSE_NUMBER,                          04240000
+            POSTCODE     = :CA_H_POSTCODE                               04250000
+       WHERE                                                            04260000
+            POLICYNUMBER = :DB2_POLICYNUM_INT;                          04270000
+                                                                        04280000
+   IF ( SQLCODE <> 0 ) THEN DO;                                         04290000
+ /*      Non-zero SQLCODE from UPDATE statement */                      04300000
+     IF ( SQLCODE = 100 ) THEN DO;                                      04310000
+       CA_RETURN_CODE = '01';                                           04320000
+     END;                                                               04330000
+     ELSE DO;                                                           04340000
+       CA_RETURN_CODE = '01';                                           04350000
+ /*        Write error message to TD QUEUE(CSMT) */                     04360000
+       CALL WRITE_ERROR_MESSAGE;                                        04370000
+     END;                                                               04380000
+   END;                                                                 04390000
+ END UPDATE_HOUSE_DB2_INFO;                                             04400000
+                                                                        04410000
+ /*================================================================*    04420000
+ * Update row in Motor table which matches customer and           *     04430000
+ * policy number requested.                                       *     04440000
+ *================================================================*/    04450000
+ UPDATE_MOTOR_DB2_INFO: PROCEDURE;                                      04460000
+                                                                        04470000
+ /*    Move numeric commarea fields to DB2 Integer formats */           04480000
+   DB2_M_CC_SINT       = CA_M_CC;                                       04490000
+   DB2_M_VALUE_INT     = CA_M_VALUE;                                    04500000
+   DB2_M_PREMIUM_INT   = CA_M_PREMIUM;                                  04510000
+   DB2_M_ACCIDENTS_INT = CA_M_ACCIDENTS;                                04520000
+                                                                        04530000
+   EM_SQLREQ = ' UPDATE MOTOR ';                                        04540000
+   EXEC SQL                                                             04550000
+     UPDATE MOTOR                                                       04560000
+       SET                                                              04570000
+            MAKE              = :CA_M_MAKE,                             04580000
+            MODEL             = :CA_M_MODEL,                            04590000
+            VALUE             = :DB2_M_VALUE_INT,                       04600000
+            REGNUMBER         = :CA_M_REGNUMBER,                        04610000
+            COLOUR            = :CA_M_COLOUR,                           04620000
+            CC                = :DB2_M_CC_SINT,                         04630000
+            YEAROFMANUFACTURE = :CA_M_MANUFACTURED,                     04640000
+            PREMIUM           = :DB2_M_PREMIUM_INT,                     04650000
+            ACCIDENTS         = :DB2_M_ACCIDENTS_INT                    04660000
+       WHERE                                                            04670000
+            POLICYNUMBER      = :DB2_POLICYNUM_INT;                     04680000
+                                                                        04690000
+   IF ( SQLCODE <> 0 ) THEN DO;                                         04700000
+ /*      Non-zero SQLCODE from UPDATE statement */                      04710000
+     IF ( SQLCODE = 100 ) THEN DO;                                      04720000
+       CA_RETURN_CODE = '01';                                           04730000
+     END;                                                               04740000
+     ELSE DO;                                                           04750000
+       CA_RETURN_CODE = '90';                                           04760000
+ /*        Write error message to TD QUEUE(CSMT) */                     04770000
+      CALL WRITE_ERROR_MESSAGE;                                         04780000
+     END;                                                               04790000
+   END;                                                                 04800000
+ END UPDATE_MOTOR_DB2_INFO;                                             04810000
+                                                                        04820000
+ /*================================================================*    04830000
+  * Procedure to write error message to Queues                     *    04840000
+  *   message will include Date, Time, Program Name, Customer      *    04850000
+  *   Number, Policy Number and SQLCODE.                           *    04860000
+  *================================================================*/   04870000
+ WRITE_ERROR_MESSAGE: PROCEDURE;                                        04880000
+ /* Save SQLCODE in message                                             04890000
+ * Obtain and format current time and date */                           04900000
+   EXEC CICS ASKTIME ABSTIME(WS_ABSTIME);                               04910000
+                                                                        04920000
+   EXEC CICS FORMATTIME ABSTIME(WS_ABSTIME)                             04930000
+             MMDDYYYY(WS_DATE)                                          04940000
+             TIME(WS_TIME);                                             04950000
+                                                                        04960000
+   EM_DATE = WS_DATE;                                                   04970000
+   EM_TIME = WS_TIME;                                                   04980000
+ /* Write output message to TDQ */                                      04990000
+   EXEC CICS LINK PROGRAM('LGSTSQ')                                     05000000
+             COMMAREA(ERROR_MSG)                                        05010000
+             LENGTH(STG(ERROR_MSG));                                    05020001
+                                                                        05030000
+ /* Write 90 bytes or as much as we have of commarea to TDQ */          05040000
+      IF ( EIBCALEN > 0 ) THEN DO;                                      05050000
+        IF ( EIBCALEN < 91 ) THEN DO;                                   05060000
+          CA_DATA = LEFT(COMM_AREA_RAW,EIBCALEN);                       05070000
+          EXEC CICS LINK PROGRAM('LGSTSQ')                              05080000
+                    COMMAREA(CA_ERROR_MSG)                              05090000
+                    LENGTH(STG(ERROR_MSG));                             05100001
+        END;                                                            05110000
+        ELSE DO;                                                        05120000
+          CA_DATA = LEFT(COMM_AREA_RAW,90);                             05130000
+          EXEC CICS LINK PROGRAM('LGSTSQ')                              05140000
+                    COMMAREA(CA_ERROR_MSG)                              05150000
+                    LENGTH(STG(ERROR_MSG));                             05160001
+        END;                                                            05170000
+      END;                                                              05180000
+ RETURN;                                                                05190000
+ END WRITE_ERROR_MESSAGE;                                               05200000
+                                                                        05210000
+ END LGUPDB01;                                                          05230004
